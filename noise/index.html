@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>House noise monitor</title>
-<meta name="claude:search" content="A prototype home noise meter. It listens through the microphone, shows the decibel level as a house that fills up, and takes screen time minutes off each child's balance when the noise stays over a set limit. Has a limit slider, penalty rules, a log of loud moments with undo, and a test button. Also called a decibel meter or sound level monitor.">
+<meta name="claude:search" content="A prototype home noise meter. It listens through the microphone, shows the decibel level as a house that fills up, and takes screen time minutes off each child's balance, with a spoken announcement, when the noise stays over a set limit. Has a limit slider, penalty rules, a log of loud moments with undo, and a test button. Also called a decibel meter or sound level monitor.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffcf33,#2a1238);--ink:light-dark(#2a1238,#fff3d0);--low:light-dark(#fff6da,#381b49);--line:light-dark(#2a123833,#fff3d038);--btn:light-dark(#2a1238,#ffcf33);--on:light-dark(#fff,#2a1238);--red:light-dark(#b8260c,#ff9478)}
@@ -83,6 +83,8 @@ small{font-size:15px}
 <ul id="log"></ul></div>
 <div><h2>House rules</h2><div id="sets"></div>
 <label class="chk"><input type="checkbox" id="chime">Play a chime when time is taken away</label>
+<label class="chk"><input type="checkbox" id="voice">Say it out loud when time is taken away</label>
+<div class="acts" style="margin-top:6px"><button id="hear">Hear the announcement</button></div>
 <div class="set"><div class="row"><label for="offset">Adjust the reading</label><b id="offsetv"></b></div><input type="range" id="offset" min="-30" max="30" step="1">
 <small>Every microphone is different. While it is listening, talk normally about three feet away and tap the button. It sets that level to 60 decibels.</small>
 <div class="acts"><button id="cal">This is normal talking</button></div></div>
@@ -91,7 +93,7 @@ small{font-size:15px}
 
 <script>{
 const $=i=>document.getElementById(i),KEY='noise-v1',clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
-const base={limit:75,hold:2,penalty:5,rest:15,daily:60,offset:0,chime:true,next:3,kids:[{id:1,name:'Child 1',min:60},{id:2,name:'Child 2',min:60}],log:[]};
+const base={limit:75,hold:2,penalty:5,rest:15,daily:60,offset:0,chime:true,voice:true,next:3,kids:[{id:1,name:'Child 1',min:60},{id:2,name:'Child 2',min:60}],log:[]};
 let S={...base};
 const RULES=[['hold','How long it must stay loud',1,10,1,v=>v+' sec'],['penalty','Minutes taken each time',1,30,1,v=>v+' min'],['rest','Quiet-down time before the next one',5,120,5,v=>v+' sec'],['daily','Daily screen time',15,240,15,v=>v+' min']];
 let ctx,an,buf,stream,timer,on=false,lvl=0,avg=0,last=0,loud=0,peak=0,restTill=0,simTill=0,simmed=false,zero=0,hist=[],hT=0;
@@ -128,16 +130,29 @@ function rules(){
   $('lim').setAttribute('transform','translate(0 '+Y(S.limit)+')');
   const y=100-(S.limit-30)/70*100;$('cl').setAttribute('d','M0 '+y+'H300');
   RULES.forEach(r=>{$(r[0]).value=S[r[0]];$(r[0]+'v').textContent=r[5](S[r[0]])});
-  $('offset').value=S.offset;$('offsetv').textContent=(S.offset>0?'+':'')+S.offset;$('chime').checked=S.chime;
+  $('offset').value=S.offset;$('offsetv').textContent=(S.offset>0?'+':'')+S.offset;$('chime').checked=S.chime;$('voice').checked=S.voice;
 }
 function chime(){
   if(!S.chime||!ctx||ctx.state!=='running')return;
   [660,440].forEach((f,i)=>{const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.25;o.frequency.value=f;g.gain.setValueAtTime(.25,t);g.gain.exponentialRampToValueAtTime(.001,t+.4);o.connect(g).connect(ctx.destination);o.start(t);o.stop(t+.4)});
 }
+let talkTill=0;
+const synth=window.speechSynthesis;
+// phones only allow speech after a tap, so a silent phrase is spoken on the first one
+function unlock(){if(synth&&!unlock.done){unlock.done=true;const u=new SpeechSynthesisUtterance(' ');u.volume=0;synth.speak(u)}}
+function speak(t){
+  if(!synth)return;
+  synth.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.volume=1;u.rate=.95;
+  // the page ignores its own voice, for at most 12 seconds
+  talkTill=performance.now()+12000;u.onend=u.onerror=()=>{if(speak.u===u)talkTill=performance.now()+800};
+  speak.u=u;synth.speak(u);
+}
+const words=n=>n?'Too loud! '+n+(n===1?' minute':' minutes')+' of screen time '+(n===1?'has':'have')+' been taken away.':'Too loud! There is no screen time left to take away.';
 function strike(now){
   const cuts=S.kids.map(k=>{const m=Math.min(S.penalty,k.min);k.min-=m;return[k.id,m]});
   S.log.unshift({t:Date.now(),peak:Math.round(peak),pen:S.penalty,cuts,test:simmed});S.log.length=Math.min(S.log.length,50);
   restTill=now+S.rest*1000;loud=0;simTill=0;mins();log();save();chime();
+  if(S.voice){const n=Math.max(0,...cuts.map(c=>c[1]));talkTill=now+2000;setTimeout(()=>speak(words(n)),700)}
 }
 function tick(){
   const now=performance.now(),dt=Math.min(1,(now-last)/1000);last=now;
@@ -151,7 +166,7 @@ function tick(){
   const sim=now<simTill;if(sim&&db<S.limit+8){db=S.limit+8+Math.sin(now/90)*2;simmed=true}
   // quick to rise, slower to fall, like a real sound meter
   lvl+=(db-lvl)*(1-Math.exp(-dt/(db>lvl?.12:.4)));avg+=(db-avg)*(1-Math.exp(-dt/2));
-  const over=lvl>=S.limit,resting=now<restTill;
+  const over=lvl>=S.limit,resting=now<restTill||now<talkTill;
   if(resting)loud=0;
   else if(over){peak=loud?Math.max(peak,lvl):lvl;loud+=dt;if(loud>=S.hold)strike(now)}
   else{loud=Math.max(0,loud-dt/2);if(!loud&&!sim)simmed=false}
@@ -177,6 +192,7 @@ function stop(){
 function help(t){$('help').hidden=!t;$('help').textContent=t||''}
 $('go').onclick=async()=>{
   if(on)return stop();
+  unlock();
   help();$('go').disabled=true;$('go').textContent='Starting…';
   try{
     ctx=new (window.AudioContext||window.webkitAudioContext)();ctx.resume().catch(()=>{});
@@ -193,7 +209,7 @@ $('go').onclick=async()=>{
   }
   $('go').disabled=false;
 };
-$('test').onclick=()=>{const n=performance.now();restTill=0;loud=0;simTill=n+(S.hold+3)*1000;run()};
+$('test').onclick=()=>{unlock();const n=performance.now();restTill=0;talkTill=0;loud=0;simTill=n+(S.hold+3)*1000;run()};
 $('add').onclick=()=>{const id=S.next++;S.kids.push({id,name:'Child '+(S.kids.length+1),min:S.daily});kids();save();$('kid'+id).select()};
 $('reset').onclick=()=>{S.kids.forEach(k=>k.min=S.daily);S.log=[];mins();log();save()};
 $('cal').onclick=()=>{
@@ -201,6 +217,8 @@ $('cal').onclick=()=>{
   S.offset=clamp(Math.round(S.offset+60-avg),-30,30);avg=60;rules();save()};
 $('sets').innerHTML=RULES.map(r=>`<div class="set"><div class="row"><label for="${r[0]}">${r[1]}</label><b id="${r[0]}v"></b></div><input type="range" id="${r[0]}" min="${r[2]}" max="${r[3]}" step="${r[4]}"></div>`).join('');
 ['limit','offset',...RULES.map(r=>r[0])].forEach(i=>$(i).oninput=()=>{S[i]=+$(i).value;rules();save()});
+$('voice').onchange=()=>{S.voice=$('voice').checked;save()};
+$('hear').onclick=()=>{unlock.done=true;speak(words(S.penalty))};
 $('chime').onchange=()=>{S.chime=$('chime').checked;save()};
 const boot=d=>{let o=d&&d.kids?d:null;if(!o)try{o=JSON.parse(localStorage.getItem(KEY))}catch(e){}S={...base,...(o||{})};kids();log();rules()};
 boot();
