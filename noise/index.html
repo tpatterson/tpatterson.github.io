@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>House noise monitor</title>
+<meta name="claude:search" content="A prototype home noise meter. It listens through the microphone, shows the decibel level as a house that fills up, and takes screen time minutes off each child's balance when the noise stays over a set limit. Has a limit slider, penalty rules, a log of loud moments with undo, and a test button. Also called a decibel meter or sound level monitor.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffcf33,#2a1238);--ink:light-dark(#2a1238,#fff3d0);--low:light-dark(#fff6da,#381b49);--line:light-dark(#2a123833,#fff3d038);--btn:light-dark(#2a1238,#ffcf33);--on:light-dark(#fff,#2a1238);--red:light-dark(#b8260c,#ff9478)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--low);color:var(--ink);font:400 17px/1.5 Fredoka,"Trebuchet MS",sans-serif;overflow-x:clip}
+.band{padding:24px max(16px,calc((100vw - 1080px)/2))}
+h1,h2,p{margin:0}h1{font-size:32px;line-height:1.05;font-weight:600}h2{font-size:25px;line-height:1.15;font-weight:600}
+button{font:500 17px/1.2 Fredoka,"Trebuchet MS",sans-serif;min-height:46px;padding:10px 18px;border-radius:23px;border:2px solid var(--ink);background:none;color:var(--ink);cursor:pointer}
+button.main{background:var(--btn);border-color:var(--btn);color:var(--on);font-size:20px;min-height:56px;border-radius:28px;padding-inline:28px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--ink)}
+small{font-size:15px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+#top{background:var(--bg)}
+#top .in{display:grid;gap:10px 40px;align-items:center}
+#house{display:block;width:100%;max-width:470px;margin:auto}
+#house text{font-family:Fredoka,"Trebuchet MS",sans-serif;font-weight:600;fill:#2a1238}
+#fill{fill:#7fd3ea;transition:fill .2s}.loud #fill{fill:#ff7a55}
+#waves{opacity:0;transition:opacity .2s}.loud #waves{opacity:1}
+#status{font-size:22px;font-weight:500;line-height:1.25;min-height:2.5em}
+#hold{height:14px;border-radius:7px;background:var(--line);overflow:hidden;margin:8px 0 4px}#hold i{display:block;height:100%;width:0;background:var(--red)}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.row b{font-weight:600;font-size:22px;white-space:nowrap}
+#help{border:2px solid var(--ink);border-radius:16px;padding:14px 16px;margin-top:8px}
+@media(min-width:680px){#top .in{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}#top{padding-block:36px}h1{font-size:42px!important}}
+</style>
+<section id="top" class="band"><div class="in">
+<svg id="house" viewBox="0 0 400 304" role="img" aria-label="House that fills up as the noise rises">
+<defs><clipPath id="c"><path d="M200 12 356 122H336V292H64V122H44Z"/></clipPath></defs>
+<rect y="290" width="400" height="14" fill="#2a1238" opacity=".85"/>
+<path d="M272 30h34v66h-34z" fill="#c2431f"/><path d="M296 30h10v66h-10z" fill="#8f2d12"/><path d="M266 24h46v12h-46z" fill="#8f2d12"/>
+<g id="waves" fill="none" stroke="#c2310f" stroke-width="7" stroke-linecap="round"><path d="M44 170q-14 28 0 56M22 156q-20 42 0 84M356 170q14 28 0 56M378 156q20 42 0 84"/></g>
+<g clip-path="url(#c)"><rect width="400" height="304" fill="#fffaf0"/><rect id="fill" width="400" height="304" y="292"/><path d="M308 122h28v170h-28z" fill="#2a1238" opacity=".1"/></g>
+<path d="M200 12 356 122H336V292H64V122H44Z" fill="none" stroke="#2a1238" stroke-width="7" stroke-linejoin="round"/>
+<circle cx="200" cy="82" r="20" fill="#ffcf33" stroke="#2a1238" stroke-width="6"/><path d="M200 62v40M180 82h40" stroke="#2a1238" stroke-width="5"/>
+<text id="num" x="200" y="222" font-size="96" text-anchor="middle">--</text>
+<text x="200" y="256" font-size="20" text-anchor="middle" style="font-weight:500">decibels (estimate)</text>
+<g id="lim"><path d="M40 0H350" stroke="#b8260c" stroke-width="4" stroke-dasharray="10 7"/><rect x="348" y="-17" width="50" height="34" rx="9" fill="#b8260c"/><text id="limt" x="373" y="8" font-size="22" text-anchor="middle" style="fill:#fff">75</text></g>
+</svg>
+<div>
+<h1>House noise monitor</h1>
+<p id="status" role="status" style="margin-top:12px">Tap Start, then let the house get loud.</p>
+<div id="hold" aria-hidden="true"><i></i></div>
+<div class="acts"><button id="go" class="main">Start listening</button><button id="test">Fake a loud moment</button></div>
+<div class="row"><label for="limit">Noise limit</label><b id="limv"></b></div>
+<input type="range" id="limit" min="40" max="95" step="1">
+<div id="help" hidden></div>
+</div></div></section>
+
+<style>
+#kids{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));margin:18px 0}
+.kid{background:var(--bg);border-radius:22px;padding:16px 18px}
+.kid input{width:100%;font:600 20px Fredoka,"Trebuchet MS",sans-serif;color:inherit;background:none;border:0;border-bottom:2px solid var(--line);height:44px;padding:0;border-radius:0}
+.kid p{font-size:19px;margin:8px 0}.kid p b{font-size:58px;line-height:1;font-weight:600;margin-right:6px}
+.kid div{display:flex;flex-wrap:wrap;gap:8px}
+.head{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center}
+</style>
+<section class="band"><div class="head"><h2>Screen time left today</h2></div>
+<div id="kids"></div>
+<div class="acts"><button id="add">Add a child</button><button id="reset">Start a new day</button></div>
+</section>
+
+<style>
+#two{display:grid;gap:36px 56px;border-top:2px solid var(--line)}
+#log{list-style:none;margin:12px 0 0;padding:0}#log li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:2px solid var(--line)}
+#log b{font-weight:600;color:var(--red)}
+#chart{display:block;width:100%;height:110px;margin-top:12px;background:var(--bg);border-radius:14px}
+.set{margin-top:14px}
+.chk{display:flex;gap:12px;align-items:center;min-height:48px;margin-top:10px}.chk input{width:24px;height:24px;accent-color:var(--ink);flex:none}
+@media(min-width:680px){#two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+</style>
+<section class="band" id="two">
+<div><h2>Loud moments</h2><svg id="chart" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Noise over the last minute"><path id="area" fill="var(--ink)" opacity=".75"/><path id="cl" stroke="var(--red)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><small>Last 60 seconds. The line is your limit.</small>
+<ul id="log"></ul></div>
+<div><h2>House rules</h2><div id="sets"></div>
+<label class="chk"><input type="checkbox" id="chime">Play a chime when time is taken away</label>
+<div class="set"><div class="row"><label for="offset">Adjust the reading</label><b id="offsetv"></b></div><input type="range" id="offset" min="-30" max="30" step="1">
+<small>Every microphone is different. While it is listening, talk normally about three feet away and tap the button. It sets that level to 60 decibels.</small>
+<div class="acts"><button id="cal">This is normal talking</button></div></div>
+<small>Sound is measured on this device and never recorded or sent anywhere. Names, minutes and rules are saved in this browser only.</small></div>
+</section>
+
+<script>{
+const $=i=>document.getElementById(i),KEY='noise-v1',clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const base={limit:75,hold:2,penalty:5,rest:15,daily:60,offset:0,chime:true,next:3,kids:[{id:1,name:'Child 1',min:60},{id:2,name:'Child 2',min:60}],log:[]};
+let S={...base};
+const RULES=[['hold','How long it must stay loud',1,10,1,v=>v+' sec'],['penalty','Minutes taken each time',1,30,1,v=>v+' min'],['rest','Quiet-down time before the next one',5,120,5,v=>v+' sec'],['daily','Daily screen time',15,240,15,v=>v+' min']];
+let ctx,an,buf,stream,timer,on=false,lvl=0,avg=0,last=0,loud=0,peak=0,restTill=0,simTill=0,simmed=false,zero=0,hist=[],hT=0;
+
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const say=t=>{if($('status').textContent!==t)$('status').textContent=t};
+const Y=d=>292-(clamp(d,30,100)-30)/70*280;
+
+function kids(){
+  $('kids').replaceChildren(...S.kids.map(k=>{
+    const d=document.createElement('div');d.className='kid';
+    d.innerHTML='<input maxlength="24"><p><b></b>minutes left</p><div><button>Take 5</button><button>Give 5</button><button>Remove</button></div>';
+    const n=d.querySelector('input'),b=d.querySelectorAll('button');
+    n.id='kid'+k.id;n.value=k.name;n.setAttribute('aria-label','Child’s name');n.oninput=()=>{k.name=n.value;save()};
+    d.querySelector('b').textContent=k.min;d.querySelector('b').id='min'+k.id;
+    const ch=v=>()=>{k.min=Math.max(0,k.min+v);mins();save()};
+    b[0].onclick=ch(-5);b[1].onclick=ch(5);
+    b[2].onclick=()=>{if(b[2].textContent==='Remove'){b[2].textContent='Tap again to remove';setTimeout(()=>b[2].textContent='Remove',3000)}else{S.kids=S.kids.filter(x=>x!==k);kids();save()}};
+    return d}));
+}
+const mins=()=>S.kids.forEach(k=>{const e=$('min'+k.id);if(e)e.textContent=k.min});
+function log(){
+  if(!S.log.length){const li=document.createElement('li');li.textContent='Nothing yet. Each time the house gets too loud, it shows up here.';$('log').replaceChildren(li);return}
+  $('log').replaceChildren(...S.log.slice(0,20).map(x=>{
+    const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('b');
+    b.textContent=x.peak+' decibels';
+    s.append(b,(x.test?' (test)':'')+' at '+new Date(x.t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+(x.undone?'. Minutes given back.':'. '+x.pen+' minutes taken.'));
+    li.append(s);
+    if(!x.undone){const u=document.createElement('button');u.textContent='Undo';u.onclick=()=>{x.cuts.forEach(c=>{const k=S.kids.find(k=>k.id===c[0]);if(k)k.min+=c[1]});x.undone=true;mins();log();save()};li.append(u)}
+    return li}));
+}
+function rules(){
+  $('limit').value=S.limit;$('limv').textContent=S.limit+' decibels';$('limt').textContent=S.limit;
+  $('lim').setAttribute('transform','translate(0 '+Y(S.limit)+')');
+  const y=100-(S.limit-30)/70*100;$('cl').setAttribute('d','M0 '+y+'H300');
+  RULES.forEach(r=>{$(r[0]).value=S[r[0]];$(r[0]+'v').textContent=r[5](S[r[0]])});
+  $('offset').value=S.offset;$('offsetv').textContent=(S.offset>0?'+':'')+S.offset;$('chime').checked=S.chime;
+}
+function chime(){
+  if(!S.chime||!ctx||ctx.state!=='running')return;
+  [660,440].forEach((f,i)=>{const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.25;o.frequency.value=f;g.gain.setValueAtTime(.25,t);g.gain.exponentialRampToValueAtTime(.001,t+.4);o.connect(g).connect(ctx.destination);o.start(t);o.stop(t+.4)});
+}
+function strike(now){
+  const cuts=S.kids.map(k=>{const m=Math.min(S.penalty,k.min);k.min-=m;return[k.id,m]});
+  S.log.unshift({t:Date.now(),peak:Math.round(peak),pen:S.penalty,cuts,test:simmed});S.log.length=Math.min(S.log.length,50);
+  restTill=now+S.rest*1000;loud=0;simTill=0;mins();log();save();chime();
+}
+function tick(){
+  const now=performance.now(),dt=Math.min(1,(now-last)/1000);last=now;
+  let db=0;
+  if(on){
+    if(ctx.state!=='running')ctx.resume().catch(()=>{});
+    an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;
+    const rms=Math.sqrt(s/buf.length);zero=rms?0:zero+dt;
+    db=rms?clamp(20*Math.log10(rms)+100+S.offset,20,110):0;
+  }
+  const sim=now<simTill;if(sim&&db<S.limit+8){db=S.limit+8+Math.sin(now/90)*2;simmed=true}
+  // quick to rise, slower to fall, like a real sound meter
+  lvl+=(db-lvl)*(1-Math.exp(-dt/(db>lvl?.12:.4)));avg+=(db-avg)*(1-Math.exp(-dt/2));
+  const over=lvl>=S.limit,resting=now<restTill;
+  if(resting)loud=0;
+  else if(over){peak=loud?Math.max(peak,lvl):lvl;loud+=dt;if(loud>=S.hold)strike(now)}
+  else{loud=Math.max(0,loud-dt/2);if(!loud&&!sim)simmed=false}
+  const live=on||sim||lvl>25;
+  $('num').textContent=live?Math.round(lvl):'--';$('fill').setAttribute('y',live?Y(lvl):292);
+  $('top').classList.toggle('loud',live&&over);
+  document.querySelector('#hold i').style.width=(now<restTill?0:loud/S.hold*100)+'%';
+  if(now<restTill)say('Too loud! '+S.penalty+' minutes taken. Next check in '+Math.ceil((restTill-now)/1000)+' seconds.');
+  else if(over)say('Too loud. Quiet down now to keep your minutes.');
+  else if(on&&zero>3)say('The microphone is on but silent. Check that it is not muted.');
+  else if(on)say('Listening. The house is under the limit.');
+  else say('Tap Start, then let the house get loud.');
+  if(now-hT>250){hT=now;hist.push([now,lvl]);while(now-hist[0][0]>60000)hist.shift();
+    const p=hist.map(h=>[300-(now-h[0])/200,100-clamp(h[1]-30,0,70)/70*100]);
+    $('area').setAttribute('d','M'+p[0][0]+' 100'+p.map(q=>'L'+q[0].toFixed(1)+' '+q[1].toFixed(1)).join('')+'L300 100Z')}
+  if(!on&&!sim&&now>restTill&&lvl<1&&!loud){clearInterval(timer);timer=0}
+}
+function run(){if(!timer){last=performance.now();timer=setInterval(tick,80)}}
+function stop(){
+  on=false;stream?.getTracks().forEach(t=>t.stop());stream=null;ctx?.close().catch(()=>{});ctx=null;
+  $('go').textContent='Start listening';
+}
+function help(t){$('help').hidden=!t;$('help').textContent=t||''}
+$('go').onclick=async()=>{
+  if(on)return stop();
+  help();$('go').disabled=true;$('go').textContent='Starting…';
+  try{
+    ctx=new (window.AudioContext||window.webkitAudioContext)();ctx.resume().catch(()=>{});
+    if(!navigator.mediaDevices)throw new Error('none');
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const src=ctx.createMediaStreamSource(stream),hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=120;
+    an=ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize);src.connect(hp).connect(an);
+    stream.getTracks()[0].onended=()=>{stop();help('The microphone stopped. Tap Start to listen again.')};
+    on=true;zero=0;avg=0;$('go').textContent='Stop listening';run();
+    navigator.wakeLock?.request('screen').catch(()=>{});
+  }catch(e){
+    stop();
+    help(e.name==='NotFoundError'?'No microphone was found on this device.':'The microphone is blocked. Allow the microphone for this page in your browser settings, then tap Start again. If you opened this from inside another app, open it in Safari or Chrome instead.');
+  }
+  $('go').disabled=false;
+};
+$('test').onclick=()=>{const n=performance.now();restTill=0;loud=0;simTill=n+(S.hold+3)*1000;run()};
+$('add').onclick=()=>{const id=S.next++;S.kids.push({id,name:'Child '+(S.kids.length+1),min:S.daily});kids();save();$('kid'+id).select()};
+$('reset').onclick=()=>{S.kids.forEach(k=>k.min=S.daily);S.log=[];mins();log();save()};
+$('cal').onclick=()=>{
+  if(!on||avg<25){help('Tap Start first, talk for a few seconds, then tap “This is normal talking.”');$('help').scrollIntoView({block:'center'});return}
+  S.offset=clamp(Math.round(S.offset+60-avg),-30,30);avg=60;rules();save()};
+$('sets').innerHTML=RULES.map(r=>`<div class="set"><div class="row"><label for="${r[0]}">${r[1]}</label><b id="${r[0]}v"></b></div><input type="range" id="${r[0]}" min="${r[2]}" max="${r[3]}" step="${r[4]}"></div>`).join('');
+['limit','offset',...RULES.map(r=>r[0])].forEach(i=>$(i).oninput=()=>{S[i]=+$(i).value;rules();save()});
+$('chime').onchange=()=>{S.chime=$('chime').checked;save()};
+const boot=d=>{let o=d&&d.kids?d:null;if(!o)try{o=JSON.parse(localStorage.getItem(KEY))}catch(e){}S={...base,...(o||{})};kids();log();rules()};
+boot();
+const hot=window.claude?.hot;hot?.snapshot?.(()=>S);hot?.ready?.(d=>{if(d&&d.kids)boot(d)});
+}</script>
+</body></html>
